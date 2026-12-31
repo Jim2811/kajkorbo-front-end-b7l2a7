@@ -130,6 +130,21 @@ export async function listAdminPayments(organizationId?: string) {
   >(`/super-admin/payments${query}`);
 }
 
+export async function updateAdminPaymentStatus(paymentId: string) {
+  return apiClient<
+    ApiResponse<{
+      payment: {
+        id: string;
+        status: string;
+        paidAt: string | null;
+      };
+    }>
+  >(`/super-admin/payments/${paymentId}/status`, {
+    method: "PATCH",
+    body: JSON.stringify({ status: "SUCCEEDED" }),
+  });
+}
+
 export async function listAdminComplaints() {
   return apiClient<ApiResponse<{ complaints: Complaint[] }>>("/super-admin/complaints");
 }
