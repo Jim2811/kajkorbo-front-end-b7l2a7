@@ -7,11 +7,13 @@ import {
   demoLogin,
   getPostLoginRoute,
   login,
+  type AuthUser,
   type DemoRole,
   type SignupAccountType,
 } from "@/lib/auth";
 import { useAuthStore } from "@/stores/auth-store";
 import { zodResolver } from "@hookform/resolvers/zod";
+import { LoaderCircle } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
@@ -46,27 +48,48 @@ export default function LoginPage() {
   const queryClient = useQueryClient();
   const setUser = useAuthStore((state) => state.setUser);
   const [demoLoading, setDemoLoading] = useState<DemoRole | null>(null);
+  const [isRouting, setIsRouting] = useState(false);
   const { register: registerField, handleSubmit, formState: { errors, isSubmitting } } =
     useForm<LoginForm>({ resolver: zodResolver(loginSchema) });
 
   const onSubmit = async (values: LoginForm) => {
+    let signedInUser: AuthUser;
     try {
       const response = await login(values);
-      setUser(response.data.user);
+      signedInUser = response.data.user;
+      setUser(signedInUser);
       queryClient.setQueryData(["auth", "me"], {
         success: true,
         statusCode: 200,
         message: "Profile retrieved successfully",
-        data: { profile: response.data.user },
+        data: { profile: signedInUser },
       });
-      router.push(
-        getSafeNextPath() ??
-          (await getPostLoginRoute(response.data.user, getRequestedAccountType())),
-      );
-      router.refresh();
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Unable to log in.");
+      return;
     }
+
+    toast.success(`Welcome back, ${signedInUser.name}!`);
+    setIsRouting(true);
+    const accountType = getRequestedAccountType();
+    const fallbackRoute =
+      signedInUser.role === "SUPER_ADMIN"
+        ? "/admin"
+        : signedInUser.role === "USER" &&
+            signedInUser.canCreateOrganization !== false &&
+            accountType !== "USER"
+          ? "/onboarding/organization"
+          : "/dashboard";
+    let destination = getSafeNextPath() ?? fallbackRoute;
+    if (!getSafeNextPath()) {
+      try {
+        destination = await getPostLoginRoute(signedInUser, accountType);
+      } catch {
+        toast.error("Signed in, but your workspace could not be loaded. Opening a safe page.");
+      }
+    }
+    router.replace(destination);
+    router.refresh();
   };
 
   const onDemoLogin = async (role: DemoRole) => {
@@ -78,7 +101,25 @@ export default function LoginPage() {
         ...response,
         data: { profile: response.data.user },
       });
-      router.push(await getPostLoginRoute(response.data.user, getRequestedAccountType()));
+      toast.success(`Signed in as ${response.data.user.name}.`);
+      setIsRouting(true);
+      let destination =
+        response.data.user.role === "SUPER_ADMIN"
+          ? "/admin"
+          : response.data.user.role === "USER" &&
+              response.data.user.canCreateOrganization !== false &&
+              getRequestedAccountType() !== "USER"
+            ? "/onboarding/organization"
+            : "/dashboard";
+      try {
+        destination = await getPostLoginRoute(
+          response.data.user,
+          getRequestedAccountType(),
+        );
+      } catch {
+        toast.error("Demo login succeeded, but workspace lookup failed. Opening a safe page.");
+      }
+      router.replace(destination);
       router.refresh();
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Demo login is unavailable.");
@@ -119,10 +160,15 @@ export default function LoginPage() {
         />
         <button
           className="w-full rounded-xl bg-slate-950 px-4 py-3 text-sm font-semibold text-white transition hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-60"
-          disabled={isSubmitting}
+          disabled={isSubmitting || isRouting || demoLoading !== null}
           type="submit"
         >
-          {isSubmitting ? "Signing in..." : "Sign in"}
+          {isSubmitting || isRouting ? (
+            <span className="inline-flex items-center gap-2">
+              <LoaderCircle aria-hidden="true" className="animate-spin" size={16} />
+              {isRouting ? "Opening your workspace..." : "Signing in..."}
+            </span>
+          ) : "Sign in"}
         </button>
         <div className="flex items-center justify-between gap-4 text-sm">
           <Link className="font-medium text-slate-600 hover:text-lime-700" href="/forgot-password">
@@ -149,12 +195,17 @@ export default function LoginPage() {
           ] as const).map(([role, label]) => (
             <button
               className="rounded-xl border border-slate-200 px-3.5 py-2.5 text-left text-sm font-medium text-slate-700 transition hover:border-lime-500 hover:bg-lime-50 disabled:cursor-not-allowed disabled:opacity-60"
-              disabled={isSubmitting || demoLoading !== null}
+              disabled={isSubmitting || isRouting || demoLoading !== null}
               key={role}
               onClick={() => onDemoLogin(role)}
               type="button"
             >
-              {demoLoading === role ? "Signing in..." : label}
+              {demoLoading === role ? (
+                <span className="inline-flex items-center gap-2">
+                  <LoaderCircle aria-hidden="true" className="animate-spin" size={15} />
+                  Signing in...
+                </span>
+              ) : label}
             </button>
           ))}
         </div>

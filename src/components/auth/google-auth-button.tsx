@@ -7,8 +7,10 @@ import {
 } from "@/lib/auth";
 import { useAuthStore } from "@/stores/auth-store";
 import { useQueryClient } from "@tanstack/react-query";
+import { LoaderCircle } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
+import { toast } from "sonner";
 
 type GoogleCredentialResponse = {
   credential: string;
@@ -86,10 +88,27 @@ export function GoogleAuthButton({
               nextPath?.startsWith("/") && !nextPath.startsWith("//")
                 ? nextPath
                 : undefined;
-            router.push(
-              safeNextPath ??
-                (await getPostLoginRoute(user, requestedAccountType ?? undefined)),
-            );
+            const fallbackPath =
+              user.role === "SUPER_ADMIN"
+                ? "/admin"
+                : user.role === "USER" &&
+                    user.canCreateOrganization !== false &&
+                    requestedAccountType !== "USER"
+                  ? "/onboarding/organization"
+                  : "/dashboard";
+            let destination = safeNextPath ?? fallbackPath;
+            if (!safeNextPath) {
+              try {
+                destination = await getPostLoginRoute(
+                  user,
+                  requestedAccountType ?? undefined,
+                );
+              } catch {
+                onError?.("Google sign-in succeeded, but workspace lookup failed. Opening a safe page.");
+              }
+            }
+            toast.success(`Signed in with Google. Welcome, ${user.name}!`);
+            router.replace(destination);
             router.refresh();
           } catch (error) {
             onError?.(
@@ -137,9 +156,10 @@ export function GoogleAuthButton({
 
   return (
     <div aria-busy={loading} className="space-y-2">
-      <div className="flex justify-center" ref={buttonRef} />
+      <div className={loading ? "pointer-events-none flex justify-center opacity-60" : "flex justify-center"} ref={buttonRef} />
       {loading ? (
-        <p className="text-center text-xs text-slate-500">
+        <p aria-live="polite" className="flex items-center justify-center gap-2 text-center text-xs text-slate-500" role="status">
+          <LoaderCircle aria-hidden="true" className="animate-spin" size={14} />
           {progressMessage || "Signing in with Google..."}
         </p>
       ) : null}

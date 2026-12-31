@@ -50,6 +50,7 @@ export default function RegisterPage() {
     setProgressMessage("");
     try {
       await register({ ...values, accountType }, setProgressMessage);
+      toast.success("Account created. Verify your email to continue.");
       const params = new URLSearchParams({
         email: values.email,
         accountType,

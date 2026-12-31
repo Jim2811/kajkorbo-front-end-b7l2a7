@@ -4,6 +4,7 @@ import { AuthField } from "@/components/auth/auth-field";
 import { AuthShell } from "@/components/auth/auth-shell";
 import { forgotPassword } from "@/lib/auth";
 import { zodResolver } from "@hookform/resolvers/zod";
+import { LoaderCircle } from "lucide-react";
 import Link from "next/link";
 import { useState } from "react";
 import { useForm } from "react-hook-form";
@@ -74,7 +75,12 @@ export default function ForgotPasswordPage() {
             disabled={isSubmitting}
             type="submit"
           >
-            {isSubmitting ? "Sending code..." : "Send reset code"}
+            {isSubmitting ? (
+              <span className="inline-flex items-center gap-2">
+                <LoaderCircle aria-hidden="true" className="animate-spin" size={16} />
+                Sending code...
+              </span>
+            ) : "Send reset code"}
           </button>
         </form>
       )}

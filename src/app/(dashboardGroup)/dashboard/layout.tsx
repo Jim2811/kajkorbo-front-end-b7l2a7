@@ -6,7 +6,9 @@ import { getNavigationForRole } from "@/app/(dashboardGroup)/_config/dashboard-n
 import { useAuthStore } from "@/stores/auth-store";
 import { logout } from "@/lib/auth";
 import { useRouter } from "next/navigation";
+import { useState } from "react";
 import { toast } from "sonner";
+import { LoaderCircle } from "lucide-react";
 
 export default function DashboardLayout({
   children,
@@ -14,16 +16,21 @@ export default function DashboardLayout({
   const user = useAuthStore((state) => state.user);
   const setUser = useAuthStore((state) => state.setUser);
   const router = useRouter();
+  const [isSigningOut, setIsSigningOut] = useState(false);
   const links = getNavigationForRole(user?.role);
   const onLogout = async () => {
+    if (isSigningOut) return;
+    setIsSigningOut(true);
     try {
       await logout();
+      toast.success("You have signed out.");
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Unable to sign out.");
     } finally {
       setUser(null);
       router.push("/");
       router.refresh();
+      setIsSigningOut(false);
     }
   };
   return (
@@ -67,10 +74,16 @@ export default function DashboardLayout({
               </Link>
               <button
                 className="rounded-lg border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-600 hover:border-slate-400 hover:text-slate-950"
+                disabled={isSigningOut}
                 onClick={onLogout}
                 type="button"
               >
-                Sign out
+                {isSigningOut ? (
+                  <span className="inline-flex items-center gap-1.5">
+                    <LoaderCircle aria-hidden="true" className="animate-spin" size={14} />
+                    Signing out...
+                  </span>
+                ) : "Sign out"}
               </button>
             </div>
           ) : null}
