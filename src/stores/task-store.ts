@@ -13,6 +13,7 @@ type TaskState = {
   addSubtask: (subtask: Subtask) => void;
   updateSubtask: (subtask: Subtask) => void;
   setSubtask: (subtask: Subtask) => void;
+  setSubtasks: (subtasks: Subtask[]) => void;
 };
 
 export const useTaskStore = create<TaskState>()(
@@ -27,7 +28,7 @@ export const useTaskStore = create<TaskState>()(
         })),
       setTask: (task) =>
         set((state) => ({
-          tasks: state.tasks.map((item) => (item.id === task.id ? task : item)),
+          tasks: [task, ...state.tasks.filter((item) => item.id !== task.id)],
         })),
       addSubtask: (subtask) =>
         set((state) => ({
@@ -41,6 +42,7 @@ export const useTaskStore = create<TaskState>()(
         set((state) => ({
           subtasks: state.subtasks.map((item) => (item.id === subtask.id ? subtask : item)),
         })),
+      setSubtasks: (subtasks) => set({ subtasks }),
     }),
     {
       name: "kajkorbo-tasks",

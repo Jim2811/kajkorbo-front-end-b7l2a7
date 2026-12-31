@@ -13,6 +13,7 @@ import { useOrganizationStore } from "@/stores/organization-store";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
+import { toast } from "sonner";
 
 function formatAmount(amount: number, currency: string) {
   try {
@@ -40,7 +41,16 @@ export default function BillingPage() {
   const [additionalCapacity, setAdditionalCapacity] = useState("5");
   const [loading, setLoading] = useState(true);
   const [isCheckingOut, setIsCheckingOut] = useState(false);
-  const [error, setError] = useState("");
+  const [hasLoadError, setHasLoadError] = useState(false);
+  const [retryKey, setRetryKey] = useState(0);
+
+  useEffect(() => {
+    if (checkoutState === "success") {
+      toast.success("Checkout returned successfully. Payment capacity updates after Stripe confirms payment.", { id: "billing-checkout-success" });
+    } else if (checkoutState === "cancelled") {
+      toast.info("Checkout was cancelled. No capacity was added.", { id: "billing-checkout-cancelled" });
+    }
+  }, [checkoutState]);
 
   useEffect(() => {
     if (!organization) {
@@ -49,17 +59,18 @@ export default function BillingPage() {
     }
 
     setLoading(true);
-    setError("");
+    setHasLoadError(false);
     Promise.all([getTeamCapacity(organization.id), listPayments(organization.id)])
       .then(([capacityResponse, paymentsResponse]) => {
         setEntitlement(capacityResponse.data.entitlement);
         setPayments(paymentsResponse.data.payments);
       })
-      .catch((reason) => {
-        setError(reason instanceof Error ? reason.message : "Unable to load billing details.");
+      .catch((reason: unknown) => {
+        setHasLoadError(true);
+        toast.error(reason instanceof Error ? reason.message : "Unable to load billing details.");
       })
       .finally(() => setLoading(false));
-  }, [checkoutState, organization]);
+  }, [checkoutState, organization, retryKey]);
 
   const totalCapacity = useMemo(
     () => (entitlement ? entitlement.freeTeamCapacity + entitlement.purchasedTeamCapacity : 0),
@@ -75,17 +86,16 @@ export default function BillingPage() {
     if (!organization) return;
     const quantity = Number(additionalCapacity);
     if (!Number.isInteger(quantity) || quantity < 1 || quantity > 100) {
-      setError("Enter an additional capacity between 1 and 100.");
+      toast.error("Enter an additional capacity between 1 and 100.");
       return;
     }
 
     setIsCheckingOut(true);
-    setError("");
     try {
       const response = await createCheckout(organization.id, quantity);
       window.location.assign(response.data.checkout.checkoutUrl);
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "Unable to start checkout.");
+      toast.error(reason instanceof Error ? reason.message : "Unable to start checkout.");
       setIsCheckingOut(false);
     }
   };
@@ -111,29 +121,12 @@ export default function BillingPage() {
         description="Review your current plan, team capacity, and payment history."
         title="Billing"
       >
-        {checkoutState === "success" ? (
-          <div className="mb-6 rounded-2xl border border-lime-200 bg-lime-50 p-5" role="status">
-            <p className="font-semibold text-lime-950">Checkout completed</p>
-            <p className="mt-1 text-sm leading-6 text-lime-900">
-              Stripe confirmed the checkout return. Billing data has been refreshed; your capacity
-              may update shortly while the payment webhook is processed.
-            </p>
+        {hasLoadError ? (
+          <div className="rounded-3xl border border-slate-200 bg-white p-8 text-sm text-slate-600">
+            Billing data is unavailable.{" "}
+            <button className="font-semibold underline" onClick={() => setRetryKey((value) => value + 1)} type="button">Try again</button>
           </div>
-        ) : null}
-        {checkoutState === "cancelled" ? (
-          <div className="mb-6 rounded-2xl border border-amber-200 bg-amber-50 p-5" role="status">
-            <p className="font-semibold text-amber-950">Checkout cancelled</p>
-            <p className="mt-1 text-sm leading-6 text-amber-900">
-              No capacity was added. You can return to checkout whenever you are ready.
-            </p>
-          </div>
-        ) : null}
-        {error ? (
-          <p className="mb-6 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700" role="alert">
-            {error}
-          </p>
-        ) : null}
-        {loading ? (
+        ) : loading ? (
           <div className="rounded-3xl border border-slate-200 bg-white p-8 text-sm text-slate-500">
             Loading billing details...
           </div>

@@ -18,8 +18,7 @@ export default function OrganizationOverviewPage() {
           <div className="rounded-3xl border border-amber-200 bg-amber-50 p-6">
             <h2 className="text-lg font-semibold text-amber-950">Organization context unavailable</h2>
             <p className="mt-2 max-w-xl text-sm leading-6 text-amber-900">
-              Create your organization through onboarding, or sign in from the same browser where
-              it was created. The current backend does not yet expose a read-organization endpoint.
+              Create your organization through onboarding or sign in again to restore your workspace context.
             </p>
             <Link
               className="mt-5 inline-flex rounded-xl bg-slate-950 px-4 py-2.5 text-sm font-semibold text-white"

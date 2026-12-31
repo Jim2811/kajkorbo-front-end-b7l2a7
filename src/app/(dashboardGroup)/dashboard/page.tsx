@@ -48,6 +48,11 @@ export default function DashboardPage() {
     case "TEAM_MEMBER":
       return <TeamMemberDashboardView firstName={firstName} />;
     case "USER":
-      return <UserDashboardView firstName={firstName} />;
+      return (
+        <UserDashboardView
+          canCreateOrganization={user.canCreateOrganization !== false}
+          firstName={firstName}
+        />
+      );
   }
 }

@@ -11,6 +11,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { useForm } from "react-hook-form";
+import { toast } from "sonner";
 import { z } from "zod";
 
 const taskSchema = z
@@ -48,8 +49,6 @@ export default function NewTaskPage() {
   const router = useRouter();
   const teams = useOrganizationStore((state) => state.teams);
   const addTask = useTaskStore((state) => state.addTask);
-  const [serverError, setServerError] = useState("");
-  const [created, setCreated] = useState("");
   const { register, handleSubmit, formState: { errors, isSubmitting } } =
     useForm<TaskForm>({
       resolver: zodResolver(taskSchema),
@@ -57,8 +56,6 @@ export default function NewTaskPage() {
     });
 
   const onSubmit = async (values: TaskForm) => {
-    setServerError("");
-    setCreated("");
     try {
       const response = await createTask({
         teamId: values.teamId,
@@ -69,9 +66,10 @@ export default function NewTaskPage() {
         dueAt: toIso(values.dueAt),
       });
       addTask(response.data.task);
-      setCreated(response.data.task.title);
+      toast.success(`Task "${response.data.task.title}" was created.`);
+      router.push("/dashboard/tasks");
     } catch (error) {
-      setServerError(error instanceof Error ? error.message : "Unable to create task.");
+      toast.error(error instanceof Error ? error.message : "Unable to create task.");
     }
   };
 
@@ -85,19 +83,6 @@ export default function NewTaskPage() {
           className="max-w-2xl space-y-5 rounded-3xl border border-slate-200 bg-white p-6 sm:p-8"
           onSubmit={handleSubmit(onSubmit)}
         >
-          {serverError ? (
-            <p className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700" role="alert">
-              {serverError}
-            </p>
-          ) : null}
-          {created ? (
-            <div className="rounded-xl border border-lime-200 bg-lime-50 px-4 py-3 text-sm text-lime-900" role="status">
-              <p>Task “{created}” was created successfully.</p>
-              <Link className="mt-2 inline-block font-semibold underline" href="/dashboard/tasks">
-                Return to task list
-              </Link>
-            </div>
-          ) : null}
           {teams.length === 0 ? (
             <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm leading-6 text-amber-900">
               Create a team before creating a task.{" "}

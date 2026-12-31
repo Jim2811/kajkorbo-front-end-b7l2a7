@@ -2,7 +2,7 @@
 
 import { AuthField } from "@/components/auth/auth-field";
 import { AuthShell } from "@/components/auth/auth-shell";
-import { createOrganization } from "@/app/(dashboardGroup)/_actions/organization-actions";
+import { createOrganization, uploadOrganizationLogo } from "@/app/(dashboardGroup)/_actions/organization-actions";
 import { useAuthMeQuery } from "@/lib/auth-query";
 import { useAuthStore } from "@/stores/auth-store";
 import { useOrganizationStore } from "@/stores/organization-store";
@@ -10,6 +10,7 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { useForm } from "react-hook-form";
+import { toast } from "sonner";
 import { z } from "zod";
 
 const organizationSchema = z.object({
@@ -28,8 +29,8 @@ export default function OrganizationOnboardingPage() {
   const setUser = useAuthStore((state) => state.setUser);
   const setOrganization = useOrganizationStore((state) => state.setOrganization);
   const sessionQuery = useAuthMeQuery();
-  const [serverError, setServerError] = useState("");
   const [createdOrganization, setCreatedOrganization] = useState<string | null>(null);
+  const [logoFile, setLogoFile] = useState<File | null>(null);
   const { register, handleSubmit, setValue, formState: { errors, isSubmitting } } =
     useForm<OrganizationForm>({
       resolver: zodResolver(organizationSchema),
@@ -47,7 +48,6 @@ export default function OrganizationOnboardingPage() {
   }, [currentUser?.email, sessionQuery.data, setUser, setValue, user]);
 
   const onSubmit = async (values: OrganizationForm) => {
-    setServerError("");
     try {
       const response = await createOrganization({
         ...values,
@@ -58,15 +58,46 @@ export default function OrganizationOnboardingPage() {
       setCreatedOrganization(response.data.organization.name);
       setOrganization(response.data.organization);
       if (currentUser) {
-        setUser({ ...currentUser, role: "ORG_OWNER" });
+        setUser({
+          ...currentUser,
+          role: "ORG_OWNER",
+          canCreateOrganization: false,
+        });
+      }
+      setCreatedOrganization(response.data.organization.name);
+      toast.success("Organization created.");
+      if (logoFile) {
+        try {
+          const logoResponse = await uploadOrganizationLogo(
+            response.data.organization.id,
+            logoFile,
+          );
+          setOrganization(logoResponse.data.organization);
+          toast.success("Organization logo uploaded.");
+        } catch (error) {
+          toast.error(
+            error instanceof Error
+              ? `Organization created, but logo upload failed: ${error.message}`
+              : "Organization created, but logo upload failed.",
+          );
+        }
       }
     } catch (error) {
-      setServerError(
-        error instanceof Error
-          ? error.message
-          : "Unable to create your organization. Please try again.",
-      );
+      toast.error(error instanceof Error ? error.message : "Unable to create your organization.");
     }
+  };
+
+  const onLogoSelected = (file: File | undefined) => {
+    if (!file) return;
+    if (!["image/jpeg", "image/png", "image/webp", "image/gif"].includes(file.type)) {
+      toast.error("Choose a JPEG, PNG, WebP, or GIF logo.");
+      return;
+    }
+    if (file.size > 5 * 1024 * 1024) {
+      toast.error("Logo image must be 5 MB or smaller.");
+      return;
+    }
+    setLogoFile(file);
   };
 
   if (isSessionLoading || sessionQuery.isPending) {
@@ -81,10 +112,13 @@ export default function OrganizationOnboardingPage() {
     return null;
   }
 
-  if (currentUser.role !== "USER" && !createdOrganization) {
+  if (
+    (currentUser.role !== "USER" || currentUser.canCreateOrganization === false) &&
+    !createdOrganization
+  ) {
     return (
       <AuthShell
-        description="Your account already belongs to an organization."
+        description="This account is not eligible to create an organization."
         footer={
           <Link className="font-semibold text-slate-950 hover:text-lime-700" href="/">
             Return home
@@ -93,7 +127,7 @@ export default function OrganizationOnboardingPage() {
         title="Onboarding is complete"
       >
         <p className="rounded-xl bg-lime-50 px-4 py-3 text-sm leading-6 text-lime-900">
-          Organization onboarding is only available for new USER accounts.
+          Choose the Organization owner account type when registering to create a workspace. Team-member accounts join through an owner invitation.
         </p>
       </AuthShell>
     );
@@ -135,11 +169,6 @@ export default function OrganizationOnboardingPage() {
       title="Create your organization"
     >
       <form className="space-y-5" onSubmit={handleSubmit(onSubmit)}>
-        {serverError ? (
-          <p className="rounded-xl border border-red-200 bg-red-50 px-3.5 py-3 text-sm text-red-700" role="alert">
-            {serverError}
-          </p>
-        ) : null}
         <AuthField
           autoComplete="organization"
           error={errors.name?.message}
@@ -166,6 +195,19 @@ export default function OrganizationOnboardingPage() {
             <span className="mt-1.5 block text-xs text-red-600">{errors.description.message}</span>
           ) : null}
         </label>
+        <div>
+          <label className="block text-sm font-medium text-slate-800" htmlFor="organization-logo">
+            Organization logo (optional)
+          </label>
+          <input
+            accept="image/jpeg,image/png,image/webp,image/gif"
+            className="mt-2 block max-w-full text-sm text-slate-600 file:mr-3 file:rounded-lg file:border-0 file:bg-lime-100 file:px-3 file:py-2 file:text-sm file:font-semibold file:text-lime-950"
+            id="organization-logo"
+            onChange={(event) => onLogoSelected(event.target.files?.[0])}
+            type="file"
+          />
+          <p className="mt-1 text-xs text-slate-500">JPEG, PNG, WebP, or GIF. Maximum 5 MB.</p>
+        </div>
         <AuthField
           autoComplete="tel"
           error={errors.phone?.message}

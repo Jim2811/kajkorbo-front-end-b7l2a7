@@ -3,12 +3,14 @@
 import { AuthField } from "@/components/auth/auth-field";
 import { OrganizationShell } from "@/components/organization/organization-shell";
 import { OrganizationOwnerGuard } from "@/components/organization/organization-owner-guard";
-import { addTeamMember, assignTeamLeader, createTeam, deleteTeam, removeTeamMember } from "@/app/(dashboardGroup)/_actions/organization-actions";
+import { addTeamMember, assignTeamLeader, createTeam, deleteTeam, listOrganizationMembers, removeTeamMember } from "@/app/(dashboardGroup)/_actions/organization-actions";
 import { useOrganizationStore } from "@/stores/organization-store";
 import { zodResolver } from "@hookform/resolvers/zod";
+import { useQuery } from "@tanstack/react-query";
 import { Trash2 } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useForm } from "react-hook-form";
+import { toast } from "sonner";
 import { z } from "zod";
 
 const teamSchema = z.object({
@@ -24,8 +26,22 @@ export default function OrganizationTeamsPage() {
   const addTeam = useOrganizationStore((state) => state.addTeam);
   const removeTeam = useOrganizationStore((state) => state.removeTeam);
   const updateTeam = useOrganizationStore((state) => state.updateTeam);
-  const [serverError, setServerError] = useState("");
+  const [memberSearch, setMemberSearch] = useState("");
   const [memberInputs, setMemberInputs] = useState<Record<string, string>>({});
+  const membersQuery = useQuery({
+    queryKey: ["organization", organization?.id, "members", memberSearch],
+    queryFn: () => {
+      if (!organization) throw new Error("Organization is unavailable.");
+      return listOrganizationMembers(organization.id, memberSearch);
+    },
+    enabled: Boolean(organization),
+  });
+  useEffect(() => {
+    if (membersQuery.error) {
+      toast.error(membersQuery.error instanceof Error ? membersQuery.error.message : "Unable to load organization members.");
+    }
+  }, [membersQuery.error]);
+  const organizationMembers = membersQuery.data?.data.members ?? [];
   const { register, handleSubmit, reset, formState: { errors, isSubmitting } } =
     useForm<TeamForm>({ resolver: zodResolver(teamSchema) });
 
@@ -42,7 +58,6 @@ export default function OrganizationTeamsPage() {
   }
 
   const onCreate = async (values: TeamForm) => {
-    setServerError("");
     try {
       const response = await createTeam(organization.id, {
         name: values.name,
@@ -50,52 +65,65 @@ export default function OrganizationTeamsPage() {
       });
       addTeam(response.data.team);
       reset();
+      toast.success("Team created.");
     } catch (error) {
-      setServerError(error instanceof Error ? error.message : "Unable to create team.");
+      toast.error(error instanceof Error ? error.message : "Unable to create team.");
     }
   };
 
   const onDelete = async (teamId: string) => {
-    setServerError("");
     try {
       await deleteTeam(teamId);
       removeTeam(teamId);
+      toast.success("Team deleted.");
     } catch (error) {
-      setServerError(error instanceof Error ? error.message : "Unable to delete team.");
+      toast.error(error instanceof Error ? error.message : "Unable to delete team.");
     }
   };
 
   const onAddMember = async (teamId: string) => {
     const userId = memberInputs[teamId]?.trim();
-    if (!userId) return;
+    if (!userId) {
+      toast.error("Choose an organization member first.");
+      return;
+    }
     try {
       await addTeamMember(teamId, userId);
       setMemberInputs((current) => ({ ...current, [teamId]: "" }));
+      toast.success("Member added to the team.");
     } catch (error) {
-      setServerError(error instanceof Error ? error.message : "Unable to add team member.");
+      toast.error(error instanceof Error ? error.message : "Unable to add team member.");
     }
   };
 
   const onRemoveMember = async (teamId: string) => {
     const userId = memberInputs[teamId]?.trim();
-    if (!userId) return;
+    if (!userId) {
+      toast.error("Choose an organization member first.");
+      return;
+    }
     try {
       await removeTeamMember(teamId, userId);
       setMemberInputs((current) => ({ ...current, [teamId]: "" }));
+      toast.success("Member removed from the team.");
     } catch (error) {
-      setServerError(error instanceof Error ? error.message : "Unable to remove team member.");
+      toast.error(error instanceof Error ? error.message : "Unable to remove team member.");
     }
   };
 
   const onAssignLeader = async (teamId: string) => {
     const userId = memberInputs[teamId]?.trim();
-    if (!userId) return;
+    if (!userId) {
+      toast.error("Choose an organization member first.");
+      return;
+    }
     try {
       const response = await assignTeamLeader(teamId, userId);
       updateTeam(response.data.team);
       setMemberInputs((current) => ({ ...current, [teamId]: "" }));
+      toast.success("Team leader assigned.");
     } catch (error) {
-      setServerError(error instanceof Error ? error.message : "Unable to assign team leader.");
+      toast.error(error instanceof Error ? error.message : "Unable to assign team leader.");
     }
   };
 
@@ -108,7 +136,6 @@ export default function OrganizationTeamsPage() {
             <h2 className="text-lg font-semibold text-slate-950">Create a team</h2>
             <p className="mt-2 text-sm leading-6 text-slate-600">Start with a clear name and purpose.</p>
           </div>
-          {serverError ? <p className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700" role="alert">{serverError}</p> : null}
           <AuthField error={errors.name?.message} label="Team name" placeholder="Product design" {...register("name")} />
           <label className="block text-sm font-medium text-slate-800">
             Description
@@ -119,6 +146,27 @@ export default function OrganizationTeamsPage() {
           </button>
         </form>
         <div className="space-y-4">
+          <label className="block text-sm font-medium text-slate-800">
+            Search organization members
+            <input
+              className="mt-2 block w-full rounded-xl border border-slate-200 bg-white px-3.5 py-3 text-sm outline-none focus:border-lime-500 focus:ring-4 focus:ring-lime-100"
+              onChange={(event) => setMemberSearch(event.target.value)}
+              placeholder="Search by name or email"
+              value={memberSearch}
+            />
+          </label>
+          {membersQuery.isLoading ? (
+            <p className="rounded-xl bg-white p-4 text-sm text-slate-500">Loading organization members…</p>
+          ) : membersQuery.isError ? (
+            <div className="rounded-xl border border-slate-200 bg-white p-4 text-sm text-slate-600">
+              Member data is unavailable.{" "}
+              <button className="font-semibold underline" onClick={() => void membersQuery.refetch()} type="button">Try again</button>
+            </div>
+          ) : organizationMembers.length === 0 ? (
+            <p className="rounded-xl border border-dashed border-slate-300 bg-white p-4 text-sm text-slate-600">
+              No organization members found. Invite members from the Members page before assigning them to a team.
+            </p>
+          ) : null}
           {teams.length === 0 ? (
             <div className="rounded-3xl border border-dashed border-slate-300 bg-white p-8 text-center text-sm text-slate-500">
               No teams created yet.
@@ -135,9 +183,20 @@ export default function OrganizationTeamsPage() {
                 </button>
               </div>
               <div className="mt-5 border-t border-slate-100 pt-5">
-                <label className="text-xs font-semibold uppercase tracking-wide text-slate-500">
-                  Team member user ID
-                  <input className="mt-2 block w-full rounded-xl border border-slate-200 px-3 py-2.5 text-sm outline-none focus:border-lime-500 focus:ring-4 focus:ring-lime-100" placeholder="Paste a user ID" value={memberInputs[team.id] ?? ""} onChange={(event) => setMemberInputs((current) => ({ ...current, [team.id]: event.target.value }))} />
+                <label className="block text-xs font-semibold uppercase tracking-wide text-slate-500">
+                  Select an organization member
+                  <select
+                    className="mt-2 block w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm font-normal normal-case outline-none focus:border-lime-500 focus:ring-4 focus:ring-lime-100"
+                    onChange={(event) => setMemberInputs((current) => ({ ...current, [team.id]: event.target.value }))}
+                    value={memberInputs[team.id] ?? ""}
+                  >
+                    <option value="">Choose by name and email</option>
+                    {organizationMembers.map((member) => (
+                      <option key={member.user.id} value={member.user.id}>
+                        {member.user.name} · {member.user.email}
+                      </option>
+                    ))}
+                  </select>
                 </label>
                 <div className="mt-3 flex flex-wrap gap-2">
                   <button className="rounded-lg bg-slate-950 px-3 py-2 text-xs font-semibold text-white" onClick={() => onAddMember(team.id)} type="button">Add member</button>

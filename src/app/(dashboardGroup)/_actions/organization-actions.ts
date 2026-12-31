@@ -14,6 +14,7 @@ export type Organization = {
   name: string;
   description: string | null;
   email: string;
+  logo: string | null;
   phone: string | null;
   address: string | null;
   plan: "FREE" | "PREMIUM" | "ENTERPRISE";
@@ -43,6 +44,18 @@ export async function updateOrganization(
   });
 }
 
+export async function uploadOrganizationLogo(
+  organizationId: string,
+  file: File,
+) {
+  const formData = new FormData();
+  formData.set("logo", file);
+  return apiClient<ApiResponse<{ organization: Organization }>>(
+    `/organizations/${organizationId}/logo`,
+    { method: "POST", body: formData },
+  );
+}
+
 export type Team = {
   id: string;
   organizationId: string;
@@ -52,17 +65,81 @@ export type Team = {
   status: "ACTIVE" | "ARCHIVED" | "DELETED";
 };
 
+export type TeamRosterMember = {
+  userId: string;
+  role: "LEADER" | "MEMBER";
+  user: {
+    id: string;
+    name: string;
+    email: string;
+    avatar: string | null;
+  };
+};
+
+export async function getTeamDetail(teamId: string) {
+  return apiClient<
+    ApiResponse<{
+      team: Team & { members: TeamRosterMember[] };
+    }>
+  >(`/teams/${teamId}`);
+}
+
 export type Invitation = {
   id: string;
   invitedEmail: string;
   status: string;
 };
 
+export async function getMyOrganizations() {
+  return apiClient<ApiResponse<{ organizations: Organization[] }>>("/users/me/organizations");
+}
+
+export async function listTeams(organizationId: string) {
+  const params = new URLSearchParams({ organizationId });
+  return apiClient<ApiResponse<{ teams: Team[] }>>(`/teams?${params.toString()}`);
+}
+
+export type OrganizationMember = {
+  id: string;
+  role: string;
+  status: string;
+  user: {
+    id: string;
+    name: string;
+    email: string;
+    avatar: string | null;
+    role: string;
+  };
+};
+
+export async function listOrganizationMembers(
+  organizationId: string,
+  search = "",
+) {
+  const params = new URLSearchParams({ page: "1", limit: "100" });
+  if (search.trim()) params.set("search", search.trim());
+  return apiClient<ApiResponse<{ members: OrganizationMember[] }>>(
+    `/organizations/${organizationId}/members?${params.toString()}`,
+  );
+}
+
 export async function inviteOrganizationMember(organizationId: string, email: string) {
   return apiClient<ApiResponse<{ invitation: Invitation }>>(
     `/organizations/${organizationId}/members`,
     { method: "POST", body: JSON.stringify({ email }) },
   );
+}
+
+export async function acceptOrganizationInvitation(token: string) {
+  return apiClient<
+    ApiResponse<{
+      organization: Organization;
+      membership: { id: string; organizationId: string; userId: string };
+      user: import("@/lib/auth").AuthUser;
+    }>
+  >(`/organizations/invitations/${encodeURIComponent(token)}/accept`, {
+    method: "POST",
+  });
 }
 
 export async function createTeam(

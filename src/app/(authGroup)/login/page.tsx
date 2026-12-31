@@ -2,7 +2,14 @@
 
 import { AuthField } from "@/components/auth/auth-field";
 import { AuthShell } from "@/components/auth/auth-shell";
-import { demoLogin, login, type DemoRole } from "@/lib/auth";
+import { GoogleAuthButton } from "@/components/auth/google-auth-button";
+import {
+  demoLogin,
+  getPostLoginRoute,
+  login,
+  type DemoRole,
+  type SignupAccountType,
+} from "@/lib/auth";
 import { useAuthStore } from "@/stores/auth-store";
 import { zodResolver } from "@hookform/resolvers/zod";
 import Link from "next/link";
@@ -11,6 +18,7 @@ import { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useForm } from "react-hook-form";
 import { z } from "zod";
+import { toast } from "sonner";
 
 const loginSchema = z.object({
   email: z.string().trim().email("Enter a valid email address"),
@@ -19,17 +27,29 @@ const loginSchema = z.object({
 
 type LoginForm = z.infer<typeof loginSchema>;
 
+function getRequestedAccountType(): SignupAccountType | undefined {
+  const accountType = new URLSearchParams(window.location.search).get("accountType");
+  return accountType === "ORG_OWNER" || accountType === "USER"
+    ? accountType
+    : undefined;
+}
+
+function getSafeNextPath() {
+  const nextPath = new URLSearchParams(window.location.search).get("next");
+  return nextPath?.startsWith("/") && !nextPath.startsWith("//")
+    ? nextPath
+    : undefined;
+}
+
 export default function LoginPage() {
   const router = useRouter();
   const queryClient = useQueryClient();
   const setUser = useAuthStore((state) => state.setUser);
-  const [serverError, setServerError] = useState("");
   const [demoLoading, setDemoLoading] = useState<DemoRole | null>(null);
   const { register: registerField, handleSubmit, formState: { errors, isSubmitting } } =
     useForm<LoginForm>({ resolver: zodResolver(loginSchema) });
 
   const onSubmit = async (values: LoginForm) => {
-    setServerError("");
     try {
       const response = await login(values);
       setUser(response.data.user);
@@ -39,15 +59,17 @@ export default function LoginPage() {
         message: "Profile retrieved successfully",
         data: { profile: response.data.user },
       });
-      router.push(response.data.user.role === "USER" ? "/onboarding/organization" : "/");
+      router.push(
+        getSafeNextPath() ??
+          (await getPostLoginRoute(response.data.user, getRequestedAccountType())),
+      );
       router.refresh();
     } catch (error) {
-      setServerError(error instanceof Error ? error.message : "Unable to log in. Please try again.");
+      toast.error(error instanceof Error ? error.message : "Unable to log in.");
     }
   };
 
   const onDemoLogin = async (role: DemoRole) => {
-    setServerError("");
     setDemoLoading(role);
     try {
       const response = await demoLogin(role);
@@ -56,10 +78,10 @@ export default function LoginPage() {
         ...response,
         data: { profile: response.data.user },
       });
-      router.push(response.data.user.role === "USER" ? "/onboarding/organization" : "/");
+      router.push(await getPostLoginRoute(response.data.user, getRequestedAccountType()));
       router.refresh();
     } catch (error) {
-      setServerError(error instanceof Error ? error.message : "Demo login is unavailable.");
+      toast.error(error instanceof Error ? error.message : "Demo login is unavailable.");
     } finally {
       setDemoLoading(null);
     }
@@ -79,11 +101,6 @@ export default function LoginPage() {
       title="Welcome back"
     >
       <form className="space-y-5" onSubmit={handleSubmit(onSubmit)}>
-        {serverError ? (
-          <p className="rounded-xl border border-red-200 bg-red-50 px-3.5 py-3 text-sm text-red-700" role="alert">
-            {serverError}
-          </p>
-        ) : null}
         <AuthField
           autoComplete="email"
           error={errors.email?.message}
@@ -107,6 +124,18 @@ export default function LoginPage() {
         >
           {isSubmitting ? "Signing in..." : "Sign in"}
         </button>
+        <div className="flex items-center justify-between gap-4 text-sm">
+          <Link className="font-medium text-slate-600 hover:text-lime-700" href="/forgot-password">
+            Forgot password?
+          </Link>
+        </div>
+        <div className="space-y-2 border-t border-slate-200 pt-5">
+          <GoogleAuthButton
+            onError={(message) => {
+              if (message) toast.error(message);
+            }}
+          />
+        </div>
       </form>
       <div className="mt-7 border-t border-slate-200 pt-6">
         <p className="text-center text-xs font-semibold uppercase tracking-[0.14em] text-slate-400">

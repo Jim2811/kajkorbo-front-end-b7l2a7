@@ -1,5 +1,7 @@
+import { ProtectedWorkspace } from "@/components/auth/protected-workspace";
+
 export default function DashboardGroupLayout({
   children,
 }: Readonly<{ children: React.ReactNode }>) {
-  return <>{children}</>;
+  return <ProtectedWorkspace>{children}</ProtectedWorkspace>;
 }

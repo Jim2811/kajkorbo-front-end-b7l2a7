@@ -6,21 +6,29 @@ import {
   acceptTask,
   approveSubtask,
   completeTask,
+  createTaskComment,
   createSubtask,
+  getTask,
+  listTaskComments,
   rejectTask,
   reassignSubtask,
   requestSubtaskRevision,
   submitSubtask,
+  uploadTaskAttachment,
+  type TaskAttachment,
+  type TaskComment,
   type Subtask,
   type TaskListItem,
 } from "@/app/(dashboardGroup)/_actions/task-actions";
+import { getTeamDetail, type TeamRosterMember } from "@/app/(dashboardGroup)/_actions/organization-actions";
 import { useAuthStore } from "@/stores/auth-store";
 import { useTaskStore } from "@/stores/task-store";
 import { zodResolver } from "@hookform/resolvers/zod";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useForm } from "react-hook-form";
+import { toast } from "sonner";
 import { z } from "zod";
 
 const rejectionSchema = z.object({
@@ -31,13 +39,24 @@ const subtaskSchema = z.object({
   title: z.string().trim().min(1, "Subtask title is required"),
   description: z.string().trim().min(1, "Subtask description is required"),
   dueAt: z.string().min(1, "Due date is required"),
+}).superRefine(({ dueAt }, context) => {
+  const parsedDate = new Date(dueAt);
+  if (Number.isNaN(parsedDate.getTime())) {
+    context.addIssue({ code: "custom", message: "Enter a valid due date", path: ["dueAt"] });
+  } else if (parsedDate <= new Date()) {
+    context.addIssue({ code: "custom", message: "Due date must be in the future", path: ["dueAt"] });
+  }
 });
 const textSchema = z.object({ text: z.string().trim().min(1, "This field is required") });
+const commentSchema = z.object({ content: z.string().trim().min(1, "Comment cannot be empty") });
 const reassignSchema = z.object({ assignedUserId: z.string().trim().min(1, "User ID is required") });
+const reviewSchema = z.object({ text: z.string().trim() });
 
 type RejectionForm = z.infer<typeof rejectionSchema>;
 type SubtaskForm = z.infer<typeof subtaskSchema>;
 type TextForm = z.infer<typeof textSchema>;
+type CommentForm = z.infer<typeof commentSchema>;
+type ReviewForm = z.infer<typeof reviewSchema>;
 type ReassignForm = z.infer<typeof reassignSchema>;
 
 const timelineLabels: Record<string, string> = {
@@ -76,8 +95,10 @@ function SubtaskCard({
   onAction,
   submissionForm,
   reviewForm,
+  revisionForm,
   reassignForm,
   actionLoading,
+  teamMembers,
 }: {
   subtask: Subtask;
   canReview: boolean;
@@ -88,9 +109,11 @@ function SubtaskCard({
     optimisticSubtask?: Subtask,
   ) => Promise<void>;
   submissionForm: ReturnType<typeof useForm<TextForm>>;
-  reviewForm: ReturnType<typeof useForm<TextForm>>;
+  reviewForm: ReturnType<typeof useForm<ReviewForm>>;
+  revisionForm: ReturnType<typeof useForm<TextForm>>;
   reassignForm: ReturnType<typeof useForm<ReassignForm>>;
   actionLoading: string;
+  teamMembers: TeamRosterMember[];
 }) {
   const isAssignee = currentUserId === subtask.assignedUserId;
   const canSubmit = isAssignee && ["ASSIGNED", "IN_PROGRESS", "REVISION_REQUIRED"].includes(subtask.status);
@@ -154,7 +177,7 @@ function SubtaskCard({
           <form
             className="space-y-3"
             onSubmit={reviewForm.handleSubmit((values) =>
-              onAction(`approve-${subtask.id}`, () => approveSubtask(subtask.id, values.text), { ...subtask, status: "APPROVED" }),
+              onAction(`approve-${subtask.id}`, () => approveSubtask(subtask.id, values.text || undefined), { ...subtask, status: "APPROVED" }),
             )}
           >
             <input
@@ -172,15 +195,16 @@ function SubtaskCard({
           </form>
           <form
             className="space-y-3"
-            onSubmit={reviewForm.handleSubmit((values) =>
+            onSubmit={revisionForm.handleSubmit((values) =>
               onAction(`revision-${subtask.id}`, () => requestSubtaskRevision(subtask.id, values.text), { ...subtask, status: "REVISION_REQUIRED" }),
             )}
           >
             <input
               className="block w-full rounded-xl border border-slate-200 px-3 py-2.5 text-sm outline-none focus:border-lime-500"
               placeholder="Required revision feedback"
-              {...reviewForm.register("text")}
+              {...revisionForm.register("text")}
             />
+            {revisionForm.formState.errors.text ? <p className="text-xs text-red-600">{revisionForm.formState.errors.text.message}</p> : null}
             <button
               className="rounded-xl border border-amber-300 px-4 py-2.5 text-sm font-semibold text-amber-800 disabled:opacity-60"
               disabled={Boolean(actionLoading)}
@@ -199,11 +223,16 @@ function SubtaskCard({
             onAction(`reassign-${subtask.id}`, () => reassignSubtask(subtask.id, values.assignedUserId), { ...subtask, assignedUserId: values.assignedUserId }),
           )}
         >
-          <input
-            className="min-w-0 flex-1 rounded-xl border border-slate-200 px-3 py-2.5 text-sm outline-none focus:border-lime-500"
-            placeholder="New assignee user ID"
+          <select
+            aria-label="Choose a new team member"
+            className="min-w-0 flex-1 rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm outline-none focus:border-lime-500"
             {...reassignForm.register("assignedUserId")}
-          />
+          >
+            <option value="">Select a team member</option>
+            {teamMembers.filter((member) => member.role !== "LEADER").map((member) => (
+              <option key={member.userId} value={member.userId}>{member.user.name} · {member.user.email}</option>
+            ))}
+          </select>
           <button
             className="rounded-xl border border-slate-300 px-4 py-2.5 text-sm font-semibold text-slate-700 disabled:opacity-60"
             disabled={Boolean(actionLoading)}
@@ -231,24 +260,114 @@ export default function TaskDetailsPage() {
   const addSubtask = useTaskStore((state) => state.addSubtask);
   const updateSubtask = useTaskStore((state) => state.updateSubtask);
   const setSubtask = useTaskStore((state) => state.setSubtask);
-  const [actionError, setActionError] = useState("");
+  const setSubtasks = useTaskStore((state) => state.setSubtasks);
+  const [teamMembers, setTeamMembers] = useState<TeamRosterMember[]>([]);
   const [actionLoading, setActionLoading] = useState("");
+  const [loadingTask, setLoadingTask] = useState(!task);
+  const [loadError, setLoadError] = useState("");
+  const [retryKey, setRetryKey] = useState(0);
+  const [comments, setComments] = useState<TaskComment[]>([]);
+  const [attachments, setAttachments] = useState<TaskAttachment[]>([]);
+  const [attachmentFile, setAttachmentFile] = useState<File | null>(null);
+  const [isUploadingAttachment, setIsUploadingAttachment] = useState(false);
   const { register, handleSubmit, reset, formState: { errors, isSubmitting } } =
     useForm<RejectionForm>({ resolver: zodResolver(rejectionSchema) });
   const subtaskForm = useForm<SubtaskForm>({ resolver: zodResolver(subtaskSchema) });
   const submissionForm = useForm<TextForm>({ resolver: zodResolver(textSchema) });
-  const reviewForm = useForm<TextForm>({ resolver: zodResolver(textSchema) });
+  const reviewForm = useForm<ReviewForm>({ resolver: zodResolver(reviewSchema) });
+  const revisionForm = useForm<TextForm>({ resolver: zodResolver(textSchema) });
   const reassignForm = useForm<ReassignForm>({ resolver: zodResolver(reassignSchema) });
+  const commentForm = useForm<CommentForm>({ resolver: zodResolver(commentSchema) });
+
+  useEffect(() => {
+    let active = true;
+    setLoadingTask(true);
+    setLoadError("");
+    getTask(params.taskId)
+      .then((response) => {
+        if (!active) return;
+        setTask(response.data.task);
+        setSubtasks(response.data.task.subtasks ?? []);
+        setAttachments(response.data.task.attachments ?? []);
+      })
+      .catch((error) => {
+        if (active) {
+          const message = error instanceof Error ? error.message : "Unable to load task details.";
+          setLoadError(message);
+          toast.error(message);
+        }
+      })
+      .finally(() => {
+        if (active) setLoadingTask(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [params.taskId, retryKey, setSubtasks, setTask]);
+
+  useEffect(() => {
+    let active = true;
+    listTaskComments(params.taskId)
+      .then((response) => {
+        if (active) setComments(response.data.comments);
+      })
+      .catch((error: unknown) => {
+        if (active) {
+          toast.error(error instanceof Error ? error.message : "Unable to load task comments.");
+        }
+      });
+    return () => {
+      active = false;
+    };
+  }, [params.taskId]);
+
+  useEffect(() => {
+    if (!task?.teamId) return;
+    let active = true;
+    getTeamDetail(task.teamId)
+      .then((response) => {
+        if (active) setTeamMembers(response.data.team.members);
+      })
+      .catch((error: unknown) => {
+        if (active) {
+          toast.error(error instanceof Error ? error.message : "Unable to load team members.");
+        }
+      });
+    return () => {
+      active = false;
+    };
+  }, [task?.teamId]);
+
+  if (loadingTask) {
+    return (
+      <OrganizationShell description="Loading task details." title="Task details">
+        <div className="rounded-3xl border border-slate-200 bg-white p-8 text-sm text-slate-500" role="status">
+          Loading task details...
+        </div>
+      </OrganizationShell>
+    );
+  }
+
+  if (loadError && !task) {
+    return (
+      <OrganizationShell description="Task details could not be loaded." title="Task unavailable">
+        <div className="rounded-3xl border border-red-200 bg-red-50 p-6">
+          <h2 className="font-semibold text-red-950">Task details are unavailable</h2>
+          <p className="mt-2 text-sm leading-6 text-slate-600">Task details are temporarily unavailable.</p>
+          <button className="mt-4 rounded-lg border border-slate-200 px-3 py-2 text-sm font-semibold" onClick={() => setRetryKey((value) => value + 1)} type="button">Try again</button>
+          <Link className="mt-5 inline-flex rounded-xl bg-slate-950 px-4 py-2.5 text-sm font-semibold text-white" href="/dashboard/tasks">
+            Return to tasks
+          </Link>
+        </div>
+      </OrganizationShell>
+    );
+  }
 
   if (!task) {
     return (
-      <OrganizationShell description="Task details cannot be loaded from the current backend contract." title="Task unavailable">
-        <div className="rounded-3xl border border-amber-200 bg-amber-50 p-6">
-          <h2 className="font-semibold text-amber-950">Task details are unavailable</h2>
-          <p className="mt-2 text-sm leading-6 text-amber-900">
-            The backend exposes task actions but not a GET /tasks/:taskId endpoint. Open this page
-            after creating a task in this browser, or add a task read endpoint to load existing tasks.
-          </p>
+      <OrganizationShell description="Task details could not be loaded." title="Task unavailable">
+        <div className="rounded-3xl border border-red-200 bg-red-50 p-6">
+          <h2 className="font-semibold text-red-950">Task details are unavailable</h2>
           <Link className="mt-5 inline-flex rounded-xl bg-slate-950 px-4 py-2.5 text-sm font-semibold text-white" href="/dashboard/tasks">
             Return to tasks
           </Link>
@@ -262,7 +381,6 @@ export default function TaskDetailsPage() {
     action: () => Promise<{ data: { task: TaskListItem } }>,
     optimisticTask?: TaskListItem,
   ) => {
-    setActionError("");
     setActionLoading(name);
     const previousTask = task;
     if (optimisticTask) setTask(optimisticTask);
@@ -270,11 +388,44 @@ export default function TaskDetailsPage() {
       const response = await action();
       updateTask(response.data.task);
       reset();
+      toast.success("Task updated.");
     } catch (error) {
       if (optimisticTask) setTask(previousTask);
-      setActionError(error instanceof Error ? error.message : "Unable to update task.");
+      toast.error(error instanceof Error ? error.message : "Unable to update task.");
     } finally {
       setActionLoading("");
+    }
+  };
+
+  const onCommentSubmit = async (values: CommentForm) => {
+    try {
+      const response = await createTaskComment(task.id, values.content);
+      setComments((current) => [
+        ...current,
+        { ...response.data.comment, user: { name: user?.name ?? "You" } },
+      ]);
+      commentForm.reset();
+      toast.success("Comment added.");
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Unable to add comment.");
+    }
+  };
+
+  const onAttachmentUpload = async () => {
+    if (!attachmentFile) {
+      toast.error("Choose an image attachment first.");
+      return;
+    }
+    setIsUploadingAttachment(true);
+    try {
+      const response = await uploadTaskAttachment(task.id, attachmentFile);
+      setAttachments((current) => [response.data.attachment, ...current]);
+      setAttachmentFile(null);
+      toast.success("Attachment uploaded.");
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Unable to upload attachment.");
+    } finally {
+      setIsUploadingAttachment(false);
     }
   };
 
@@ -286,13 +437,12 @@ export default function TaskDetailsPage() {
     user?.role === "TEAM_MEMBER";
   const canComplete = user?.role === "ORG_MEMBER" || user?.role === "TEAM_LEADER";
   const canAssign = user?.role === "TEAM_LEADER";
-  const canReview = user?.role === "ORG_MEMBER" || user?.role === "TEAM_LEADER";
+  const canReview = user?.role === "TEAM_LEADER";
 
   return (
     <OrganizationShell description="Review the task, take the next action, and follow its delivery history." title={task.title}>
       <div className="grid gap-8 lg:grid-cols-[minmax(0,1.35fr)_minmax(280px,0.65fr)]">
         <div className="space-y-5">
-          {actionError ? <p className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700" role="alert">{actionError}</p> : null}
           <section className="rounded-3xl border border-slate-200 bg-white p-6 sm:p-8">
             <div className="flex flex-wrap items-start justify-between gap-4">
               <div>
@@ -308,6 +458,56 @@ export default function TaskDetailsPage() {
               <div><dt className="text-xs text-slate-500">Due date</dt><dd className="mt-1 font-semibold text-slate-950">{new Date(task.dueAt).toLocaleString()}</dd></div>
             </dl>
             {task.rejectionReason ? <p className="mt-5 rounded-xl bg-red-50 p-3 text-sm text-red-800">Rejection reason: {task.rejectionReason}</p> : null}
+          </section>
+
+          <section className="space-y-5 rounded-3xl border border-slate-200 bg-white p-6 sm:p-8">
+            <div>
+              <h2 className="text-lg font-semibold text-slate-950">Discussion</h2>
+              <div className="mt-4 divide-y divide-slate-100">
+                {comments.map((comment) => (
+                  <article className="py-3" key={comment.id}>
+                    <div className="flex items-center justify-between gap-3">
+                      <p className="text-sm font-semibold text-slate-900">{comment.user?.name ?? "Workspace member"}</p>
+                      <time className="text-xs text-slate-400">{new Date(comment.createdAt).toLocaleString()}</time>
+                    </div>
+                    <p className="mt-2 whitespace-pre-wrap text-sm leading-6 text-slate-700">{comment.content}</p>
+                  </article>
+                ))}
+                {!comments.length ? <p className="py-3 text-sm text-slate-500">No comments yet.</p> : null}
+              </div>
+            </div>
+            <form className="space-y-3 border-t border-slate-100 pt-4" onSubmit={commentForm.handleSubmit(onCommentSubmit)}>
+              <label className="block text-sm font-medium text-slate-800">
+                Add a comment
+                <textarea className="mt-2 block min-h-20 w-full rounded-xl border border-slate-200 px-3 py-3 text-sm" {...commentForm.register("content")} />
+              </label>
+              {commentForm.formState.errors.content ? <p className="text-xs text-red-600">{commentForm.formState.errors.content.message}</p> : null}
+              <button className="rounded-xl bg-slate-950 px-4 py-2.5 text-sm font-semibold text-white disabled:opacity-60" disabled={commentForm.formState.isSubmitting} type="submit">
+                {commentForm.formState.isSubmitting ? "Posting..." : "Post comment"}
+              </button>
+            </form>
+          </section>
+
+          <section className="rounded-3xl border border-slate-200 bg-white p-6 sm:p-8">
+            <h2 className="text-lg font-semibold text-slate-950">Attachments</h2>
+            <div className="mt-4 divide-y divide-slate-100">
+              {attachments.map((attachment) => (
+                <a className="flex items-center justify-between gap-4 py-3 text-sm text-lime-800 underline" href={attachment.fileUrl} key={attachment.id} rel="noreferrer" target="_blank">
+                  <span className="truncate">{attachment.fileName}</span>
+                  <time className="shrink-0 text-xs text-slate-400">{new Date(attachment.createdAt).toLocaleDateString()}</time>
+                </a>
+              ))}
+              {!attachments.length ? <p className="py-3 text-sm text-slate-500">No attachments yet.</p> : null}
+            </div>
+            <div className="mt-4 flex flex-wrap items-end gap-3 border-t border-slate-100 pt-4">
+              <label className="text-sm font-medium text-slate-800">
+                Upload image
+                <input accept="image/jpeg,image/png,image/webp,image/gif" className="mt-2 block max-w-full text-xs" onChange={(event) => setAttachmentFile(event.target.files?.[0] ?? null)} type="file" />
+              </label>
+              <button className="rounded-xl border border-slate-300 px-4 py-2.5 text-sm font-semibold text-slate-700 disabled:opacity-60" disabled={isUploadingAttachment} onClick={onAttachmentUpload} type="button">
+                {isUploadingAttachment ? "Uploading..." : "Upload attachment"}
+              </button>
+            </div>
           </section>
 
           {canAcceptOrReject && task.status === "ASSIGNED" ? (
@@ -341,6 +541,10 @@ export default function TaskDetailsPage() {
             <section className="rounded-3xl border border-slate-200 bg-white p-6 sm:p-8">
               <h2 className="text-lg font-semibold text-slate-950">Assign a subtask</h2>
               <form className="mt-5 space-y-4" onSubmit={subtaskForm.handleSubmit(async (values) => {
+                if (new Date(values.dueAt) > new Date(task.dueAt)) {
+                  toast.error("Subtask due date cannot be later than the task due date.");
+                  return;
+                }
                 await runAction("assign-subtask", async () => {
                   const response = await createSubtask(task.id, {
                     ...values,
@@ -351,7 +555,16 @@ export default function TaskDetailsPage() {
                 });
                 subtaskForm.reset();
               })}>
-                <AuthField error={subtaskForm.formState.errors.assignedUserId?.message} label="Assigned user ID" placeholder="User ID" {...subtaskForm.register("assignedUserId")} />
+                <label className="block text-sm font-medium text-slate-800">
+                  Assign to a team member
+                  <select className="mt-2 block w-full rounded-xl border border-slate-200 bg-white px-3 py-3 text-sm" {...subtaskForm.register("assignedUserId")}>
+                    <option value="">Select a team member</option>
+                    {teamMembers.filter((member) => member.role !== "LEADER").map((member) => (
+                      <option key={member.userId} value={member.userId}>{member.user.name} · {member.user.email}</option>
+                    ))}
+                  </select>
+                  {subtaskForm.formState.errors.assignedUserId ? <span className="mt-1 block text-xs text-red-600">{subtaskForm.formState.errors.assignedUserId.message}</span> : null}
+                </label>
                 <AuthField error={subtaskForm.formState.errors.title?.message} label="Subtask title" placeholder="Prepare the first draft" {...subtaskForm.register("title")} />
                 <label className="block text-sm font-medium text-slate-800">Description<textarea className="mt-2 block min-h-20 w-full rounded-xl border border-slate-200 px-3 py-3 text-sm" {...subtaskForm.register("description")} /></label>
                 <AuthField error={subtaskForm.formState.errors.dueAt?.message} label="Due date" type="datetime-local" {...subtaskForm.register("dueAt")} />
@@ -370,23 +583,25 @@ export default function TaskDetailsPage() {
                   subtask={subtask}
                   canReview={canReview}
                   currentUserId={user?.id}
+                  teamMembers={teamMembers}
                   onAction={async (name, action, optimisticSubtask) => {
                     setActionLoading(name);
-                    setActionError("");
                     const previousSubtask = subtask;
                     if (optimisticSubtask) setSubtask(optimisticSubtask);
                     try {
                       const response = await action();
                       if (response.data.subtask) updateSubtask(response.data.subtask);
+                      toast.success("Subtask updated.");
                     } catch (error) {
                       if (optimisticSubtask) setSubtask(previousSubtask);
-                      setActionError(error instanceof Error ? error.message : "Unable to update subtask.");
+                      toast.error(error instanceof Error ? error.message : "Unable to update subtask.");
                     } finally {
                       setActionLoading("");
                     }
                   }}
                   submissionForm={submissionForm}
                   reviewForm={reviewForm}
+                  revisionForm={revisionForm}
                   reassignForm={reassignForm}
                   actionLoading={actionLoading}
                 />

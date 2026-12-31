@@ -3,11 +3,13 @@
 import { AuthField } from "@/components/auth/auth-field";
 import { OrganizationShell } from "@/components/organization/organization-shell";
 import { OrganizationOwnerGuard } from "@/components/organization/organization-owner-guard";
-import { inviteOrganizationMember } from "@/app/(dashboardGroup)/_actions/organization-actions";
+import { inviteOrganizationMember, listOrganizationMembers } from "@/app/(dashboardGroup)/_actions/organization-actions";
 import { useOrganizationStore } from "@/stores/organization-store";
 import { zodResolver } from "@hookform/resolvers/zod";
-import { useState } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { useEffect, useState } from "react";
 import { useForm } from "react-hook-form";
+import { toast } from "sonner";
 import { z } from "zod";
 
 const inviteSchema = z.object({
@@ -18,8 +20,20 @@ type InviteForm = z.infer<typeof inviteSchema>;
 
 export default function OrganizationMembersPage() {
   const organization = useOrganizationStore((state) => state.organization);
-  const [message, setMessage] = useState("");
-  const [serverError, setServerError] = useState("");
+  const [search, setSearch] = useState("");
+  const membersQuery = useQuery({
+    queryKey: ["organization", organization?.id, "members", search],
+    queryFn: () => {
+      if (!organization) throw new Error("Organization is unavailable.");
+      return listOrganizationMembers(organization.id, search);
+    },
+    enabled: Boolean(organization),
+  });
+  useEffect(() => {
+    if (membersQuery.error) {
+      toast.error(membersQuery.error instanceof Error ? membersQuery.error.message : "Unable to load members.");
+    }
+  }, [membersQuery.error]);
   const { register, handleSubmit, reset, formState: { errors, isSubmitting } } =
     useForm<InviteForm>({ resolver: zodResolver(inviteSchema) });
 
@@ -36,14 +50,13 @@ export default function OrganizationMembersPage() {
   }
 
   const onSubmit = async ({ email }: InviteForm) => {
-    setMessage("");
-    setServerError("");
     try {
       const response = await inviteOrganizationMember(organization.id, email);
-      setMessage(response.message || `Invitation created for ${email}.`);
+      toast.success(response.message || `Invitation created for ${email}.`);
       reset();
+      await membersQuery.refetch();
     } catch (error) {
-      setServerError(error instanceof Error ? error.message : "Unable to create invitation.");
+      toast.error(error instanceof Error ? error.message : "Unable to create invitation.");
     }
   };
 
@@ -59,8 +72,6 @@ export default function OrganizationMembersPage() {
           The user must already have a Kajkorbo account. Pending invitations are managed by the backend.
         </p>
         <form className="mt-6 space-y-5" onSubmit={handleSubmit(onSubmit)}>
-          {serverError ? <p className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700" role="alert">{serverError}</p> : null}
-          {message ? <p className="rounded-xl border border-lime-200 bg-lime-50 px-4 py-3 text-sm text-lime-800" role="status">{message}</p> : null}
           <AuthField
             autoComplete="email"
             error={errors.email?.message}
@@ -74,6 +85,45 @@ export default function OrganizationMembersPage() {
           </button>
         </form>
         </div>
+        <section className="mt-8 rounded-3xl border border-slate-200 bg-white p-6 sm:p-8">
+          <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
+            <div>
+              <h2 className="text-lg font-semibold text-slate-950">Organization members</h2>
+              <p className="mt-1 text-sm text-slate-600">Search current members here. Invite a user by their email if they are not listed yet.</p>
+            </div>
+            <label className="block text-sm font-medium text-slate-700">
+              Search
+              <input
+                className="mt-1.5 block w-full rounded-xl border border-slate-200 px-3 py-2.5 text-sm sm:w-72"
+                onChange={(event) => setSearch(event.target.value)}
+                placeholder="Name or email"
+                value={search}
+              />
+            </label>
+          </div>
+          {membersQuery.isLoading ? (
+            <p className="mt-5 text-sm text-slate-500">Loading members…</p>
+          ) : membersQuery.isError ? (
+            <div className="mt-5 rounded-xl border border-slate-200 p-4 text-sm text-slate-600">
+              Member data is unavailable.{" "}
+              <button className="font-semibold underline" onClick={() => void membersQuery.refetch()} type="button">Try again</button>
+            </div>
+          ) : (membersQuery.data?.data.members.length ?? 0) === 0 ? (
+            <p className="mt-5 rounded-xl border border-dashed border-slate-300 p-6 text-center text-sm text-slate-500">No members found.</p>
+          ) : (
+            <ul className="mt-5 divide-y divide-slate-100">
+              {membersQuery.data?.data.members.map((member) => (
+                <li className="flex flex-col gap-1 py-4 sm:flex-row sm:items-center sm:justify-between" key={member.id}>
+                  <div>
+                    <p className="font-medium text-slate-900">{member.user.name}</p>
+                    <p className="text-sm text-slate-500">{member.user.email}</p>
+                  </div>
+                  <span className="w-fit rounded-full bg-slate-100 px-3 py-1 text-xs font-semibold text-slate-600">{member.role.replaceAll("_", " ")}</span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
       </OrganizationShell>
     </OrganizationOwnerGuard>
   );

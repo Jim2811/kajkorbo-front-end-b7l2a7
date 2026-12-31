@@ -4,24 +4,27 @@ import { listPublicOrganizations, type PublicOrganization } from "../_actions/or
 import { Search, Building2, ArrowRight } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useState } from "react";
+import { toast } from "sonner";
 
 export default function PublicOrganizationsPage() {
   const [organizations, setOrganizations] = useState<PublicOrganization[]>([]);
   const [search, setSearch] = useState("");
   const [submittedSearch, setSubmittedSearch] = useState("");
   const [isLoading, setIsLoading] = useState(true);
-  const [error, setError] = useState("");
+  const [hasLoadError, setHasLoadError] = useState(false);
+  const [retryKey, setRetryKey] = useState(0);
 
   useEffect(() => {
     setIsLoading(true);
-    setError("");
+    setHasLoadError(false);
     listPublicOrganizations(submittedSearch)
       .then((response) => setOrganizations(response.data.organizations))
       .catch((reason) => {
-        setError(reason instanceof Error ? reason.message : "Unable to load organizations.");
+        setHasLoadError(true);
+        toast.error(reason instanceof Error ? reason.message : "Unable to load organizations.");
       })
       .finally(() => setIsLoading(false));
-  }, [submittedSearch]);
+  }, [retryKey, submittedSearch]);
 
   return (
     <main className="min-h-screen bg-slate-50 px-5 py-12 sm:px-8 lg:px-10">
@@ -75,9 +78,16 @@ export default function PublicOrganizationsPage() {
         </form>
 
         <section className="mt-12" aria-live="polite">
-          {error ? (
-            <div className="rounded-3xl border border-red-200 bg-red-50 p-6 text-sm text-red-700" role="alert">
-              {error}
+          {hasLoadError ? (
+            <div className="rounded-3xl border border-slate-200 bg-white p-8 text-center">
+              <p className="text-sm text-slate-600">Organizations could not be loaded.</p>
+              <button
+                className="mt-4 rounded-xl bg-slate-950 px-4 py-2.5 text-sm font-semibold text-white"
+                onClick={() => setRetryKey((value) => value + 1)}
+                type="button"
+              >
+                Try again
+              </button>
             </div>
           ) : isLoading ? (
             <div className="rounded-3xl border border-slate-200 bg-white p-8 text-sm text-slate-500">
@@ -100,7 +110,6 @@ export default function PublicOrganizationsPage() {
                 <article className="rounded-3xl border border-slate-200 bg-white p-6" key={organization.id}>
                   <div className="flex h-12 w-12 items-center justify-center overflow-hidden rounded-2xl bg-lime-100 text-lg font-bold text-lime-800">
                     {organization.logo ? (
-                      // eslint-disable-next-line @next/next/no-img-element
                       <img alt="" className="h-full w-full object-cover" src={organization.logo} />
                     ) : (
                       organization.name.slice(0, 1).toUpperCase()

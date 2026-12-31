@@ -3,6 +3,7 @@
 import { ArrowUpRight, Menu, X } from "lucide-react";
 import { getNavigationForRole } from "@/app/(dashboardGroup)/_config/dashboard-navigation";
 import { useAuthStore } from "@/stores/auth-store";
+import Image from "next/image";
 import Link from "next/link";
 import { useState } from "react";
 
@@ -49,19 +50,38 @@ export function SiteNavbar() {
         </div>
 
         <div className="hidden items-center gap-3 md:flex">
-          <Link
-            className="rounded-full px-4 py-2.5 text-sm font-semibold text-slate-700 transition-colors hover:bg-slate-100 hover:text-slate-950"
-            href="/login"
-          >
-            Sign in
-          </Link>
-          <Link
-            className="inline-flex items-center gap-2 rounded-full bg-slate-950 px-5 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-slate-800"
-            href="/register"
-          >
-            Get started
-            <ArrowUpRight aria-hidden="true" size={15} strokeWidth={2.5} />
-          </Link>
+          {user ? (
+            <Link
+              className="inline-flex items-center gap-2 rounded-full bg-slate-950 px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-slate-800"
+              href="/dashboard"
+            >
+              <span className="relative flex h-8 w-8 items-center justify-center overflow-hidden rounded-full bg-lime-200 text-xs font-bold text-lime-950">
+                {user.avatar ? (
+                  <Image alt="" className="object-cover" fill sizes="32px" src={user.avatar} unoptimized />
+                ) : (
+                  user.name.slice(0, 1).toUpperCase()
+                )}
+              </span>
+              Open dashboard
+              <ArrowUpRight aria-hidden="true" size={15} strokeWidth={2.5} />
+            </Link>
+          ) : (
+            <>
+              <Link
+                className="rounded-full px-4 py-2.5 text-sm font-semibold text-slate-700 transition-colors hover:bg-slate-100 hover:text-slate-950"
+                href="/login"
+              >
+                Sign in
+              </Link>
+              <Link
+                className="inline-flex items-center gap-2 rounded-full bg-slate-950 px-5 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-slate-800"
+                href="/register"
+              >
+                Get started
+                <ArrowUpRight aria-hidden="true" size={15} strokeWidth={2.5} />
+              </Link>
+            </>
+          )}
         </div>
 
         <button
@@ -89,20 +109,39 @@ export function SiteNavbar() {
               </Link>
             ))}
             <div className="mt-3 grid grid-cols-2 gap-3 border-t border-slate-100 pt-4">
-              <Link
-                className="rounded-full border border-slate-200 px-4 py-2.5 text-center text-sm font-semibold text-slate-700"
-                href="/login"
-                onClick={() => setIsOpen(false)}
-              >
-                Sign in
-              </Link>
-              <Link
-                className="rounded-full bg-slate-950 px-4 py-2.5 text-center text-sm font-semibold text-white"
-                href="/register"
-                onClick={() => setIsOpen(false)}
-              >
-                Get started
-              </Link>
+              {user ? (
+                <Link
+                  className="col-span-2 inline-flex items-center justify-center gap-2 rounded-full bg-slate-950 px-4 py-2.5 text-center text-sm font-semibold text-white"
+                  href="/dashboard"
+                  onClick={() => setIsOpen(false)}
+                >
+                  <span className="relative flex h-8 w-8 items-center justify-center overflow-hidden rounded-full bg-lime-200 text-xs font-bold text-lime-950">
+                    {user.avatar ? (
+                      <Image alt="" className="object-cover" fill sizes="32px" src={user.avatar} unoptimized />
+                    ) : (
+                      user.name.slice(0, 1).toUpperCase()
+                    )}
+                  </span>
+                  Open dashboard
+                </Link>
+              ) : (
+                <>
+                  <Link
+                    className="rounded-full border border-slate-200 px-4 py-2.5 text-center text-sm font-semibold text-slate-700"
+                    href="/login"
+                    onClick={() => setIsOpen(false)}
+                  >
+                    Sign in
+                  </Link>
+                  <Link
+                    className="rounded-full bg-slate-950 px-4 py-2.5 text-center text-sm font-semibold text-white"
+                    href="/register"
+                    onClick={() => setIsOpen(false)}
+                  >
+                    Get started
+                  </Link>
+                </>
+              )}
             </div>
           </div>
         </div>

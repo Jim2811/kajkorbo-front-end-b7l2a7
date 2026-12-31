@@ -8,6 +8,7 @@ type OrganizationState = {
   organization: Organization | null;
   teams: Team[];
   setOrganization: (organization: Organization | null) => void;
+  setTeams: (teams: Team[]) => void;
   addTeam: (team: Team) => void;
   removeTeam: (teamId: string) => void;
   updateTeam: (team: Team) => void;
@@ -19,6 +20,7 @@ export const useOrganizationStore = create<OrganizationState>()(
       organization: null,
       teams: [],
       setOrganization: (organization) => set({ organization }),
+      setTeams: (teams) => set({ teams }),
       addTeam: (team) => set((state) => ({ teams: [...state.teams, team] })),
       removeTeam: (teamId) => set((state) => ({ teams: state.teams.filter((team) => team.id !== teamId) })),
       updateTeam: (team) =>

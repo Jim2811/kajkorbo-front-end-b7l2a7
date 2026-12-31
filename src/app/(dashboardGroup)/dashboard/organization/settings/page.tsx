@@ -3,12 +3,15 @@
 import { AuthField } from "@/components/auth/auth-field";
 import { OrganizationShell } from "@/components/organization/organization-shell";
 import { OrganizationOwnerGuard } from "@/components/organization/organization-owner-guard";
-import { updateOrganization } from "@/app/(dashboardGroup)/_actions/organization-actions";
+import { Button } from "@/components/ui/button";
+import { updateOrganization, uploadOrganizationLogo } from "@/app/(dashboardGroup)/_actions/organization-actions";
 import { useOrganizationStore } from "@/stores/organization-store";
 import { zodResolver } from "@hookform/resolvers/zod";
+import Image from "next/image";
 import Link from "next/link";
 import { useForm } from "react-hook-form";
 import { useState } from "react";
+import { toast } from "sonner";
 import { z } from "zod";
 
 const settingsSchema = z.object({
@@ -24,8 +27,8 @@ type SettingsForm = z.infer<typeof settingsSchema>;
 export default function OrganizationSettingsPage() {
   const organization = useOrganizationStore((state) => state.organization);
   const setOrganization = useOrganizationStore((state) => state.setOrganization);
-  const [serverError, setServerError] = useState("");
-  const [saved, setSaved] = useState(false);
+  const [logoFile, setLogoFile] = useState<File | null>(null);
+  const [isUploadingLogo, setIsUploadingLogo] = useState(false);
   const { register, handleSubmit, formState: { errors, isSubmitting } } = useForm<SettingsForm>({
     resolver: zodResolver(settingsSchema),
     values: organization
@@ -53,8 +56,6 @@ export default function OrganizationSettingsPage() {
   }
 
   const onSubmit = async (values: SettingsForm) => {
-    setServerError("");
-    setSaved(false);
     try {
       const response = await updateOrganization(organization.id, {
         ...values,
@@ -63,18 +64,59 @@ export default function OrganizationSettingsPage() {
         address: values.address || null,
       });
       setOrganization(response.data.organization);
-      setSaved(true);
+      toast.success("Organization settings saved.");
     } catch (error) {
-      setServerError(error instanceof Error ? error.message : "Unable to save settings.");
+      toast.error(error instanceof Error ? error.message : "Unable to save settings.");
+    }
+  };
+
+  const onUploadLogo = async () => {
+    if (!logoFile) {
+      toast.error("Choose an organization logo first.");
+      return;
+    }
+    setIsUploadingLogo(true);
+    try {
+      const response = await uploadOrganizationLogo(organization.id, logoFile);
+      setOrganization(response.data.organization);
+      setLogoFile(null);
+      toast.success("Organization logo updated.");
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Unable to upload the organization logo.");
+    } finally {
+      setIsUploadingLogo(false);
     }
   };
 
   return (
     <OrganizationOwnerGuard>
       <OrganizationShell description="Update the details your team and members see." title="Organization settings">
+        <section className="mb-6 flex flex-col gap-5 rounded-3xl border border-slate-200 bg-white p-6 sm:flex-row sm:items-center">
+          <div className="relative h-20 w-20 shrink-0 overflow-hidden rounded-2xl bg-slate-100">
+            {organization.logo ? (
+              <Image alt={`${organization.name} logo`} className="object-cover" fill sizes="80px" src={organization.logo} unoptimized />
+            ) : (
+              <span className="flex h-full w-full items-center justify-center text-2xl font-bold text-slate-400">
+                {organization.name.slice(0, 1).toUpperCase()}
+              </span>
+            )}
+          </div>
+          <div className="min-w-0 flex-1">
+            <label className="block text-sm font-semibold text-slate-900" htmlFor="organization-logo">Organization logo</label>
+            <input
+              accept="image/jpeg,image/png,image/webp,image/gif"
+              className="mt-2 block max-w-full text-sm text-slate-600 file:mr-3 file:rounded-lg file:border-0 file:bg-lime-100 file:px-3 file:py-2 file:text-sm file:font-semibold file:text-lime-950"
+              id="organization-logo"
+              onChange={(event) => setLogoFile(event.target.files?.[0] ?? null)}
+              type="file"
+            />
+            <p className="mt-1 text-xs text-slate-500">JPEG, PNG, WebP, or GIF. Maximum 5 MB.</p>
+          </div>
+          <Button disabled={!logoFile || isUploadingLogo} onClick={onUploadLogo} type="button">
+            {isUploadingLogo ? "Uploading..." : "Upload logo"}
+          </Button>
+        </section>
         <form className="max-w-2xl space-y-5 rounded-3xl border border-slate-200 bg-white p-6 sm:p-8" onSubmit={handleSubmit(onSubmit)}>
-        {serverError ? <p className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700" role="alert">{serverError}</p> : null}
-        {saved ? <p className="rounded-xl border border-lime-200 bg-lime-50 px-4 py-3 text-sm text-lime-800" role="status">Organization settings saved.</p> : null}
         <AuthField error={errors.name?.message} label="Organization name" {...register("name")} />
         <AuthField error={errors.email?.message} label="Organization email" type="email" {...register("email")} />
         <label className="block text-sm font-medium text-slate-800">
@@ -86,9 +128,9 @@ export default function OrganizationSettingsPage() {
           Address
           <textarea className="mt-2 block min-h-24 w-full rounded-xl border border-slate-200 px-3.5 py-3 text-sm outline-none focus:border-lime-500 focus:ring-4 focus:ring-lime-100" {...register("address")} />
         </label>
-        <button className="rounded-xl bg-slate-950 px-5 py-3 text-sm font-semibold text-white disabled:opacity-60" disabled={isSubmitting} type="submit">
+        <Button disabled={isSubmitting} type="submit">
           {isSubmitting ? "Saving..." : "Save changes"}
-        </button>
+        </Button>
         </form>
       </OrganizationShell>
     </OrganizationOwnerGuard>

@@ -1,11 +1,14 @@
 import { apiClient, type ApiResponse } from "@/lib/api-client";
 
 export const taskStatuses = [
+  "TODO",
   "DRAFT",
   "ASSIGNED",
   "ACCEPTED",
   "IN_PROGRESS",
+  "IN_REVIEW",
   "UNDER_REVIEW",
+  "DONE",
   "COMPLETED",
   "REJECTED",
   "CANCELLED",
@@ -25,6 +28,8 @@ export type TaskListItem = {
   startAt?: string | null;
   createdAt?: string;
   rejectionReason?: string | null;
+  assigneeId?: string | null;
+  creatorId?: string;
 };
 
 export type SubtaskStatus =
@@ -43,10 +48,25 @@ export type Subtask = {
   dueAt: string;
   status: SubtaskStatus;
 };
+
+export type TaskComment = {
+  id: string;
+  content: string;
+  userId: string;
+  createdAt: string;
+  user?: { name: string; email?: string };
+};
+
+export type TaskAttachment = {
+  id: string;
+  fileUrl: string;
+  fileName: string;
+  createdAt: string;
+};
 export type TaskListFilters = {
   status?: TaskStatus;
   priority?: TaskPriority;
-  teamId?: string;
+  organizationId?: string;
   page: number;
   limit: number;
 };
@@ -58,8 +78,39 @@ export async function listTasks(filters: TaskListFilters) {
   const params = new URLSearchParams({ page: String(filters.page), limit: String(filters.limit) });
   if (filters.status) params.set("status", filters.status);
   if (filters.priority) params.set("priority", filters.priority);
-  if (filters.teamId) params.set("teamId", filters.teamId);
+  if (filters.organizationId) params.set("organizationId", filters.organizationId);
   return apiClient<TaskListResponse>(`/tasks?${params.toString()}`);
+}
+
+export async function getTask(taskId: string) {
+  return apiClient<
+    ApiResponse<{
+      task: TaskListItem & {
+        subtasks?: Subtask[];
+        attachments?: TaskAttachment[];
+      };
+    }>
+  >(`/tasks/${taskId}`);
+}
+
+export async function listTaskComments(taskId: string) {
+  return apiClient<ApiResponse<{ comments: TaskComment[] }>>(`/tasks/${taskId}/comments`);
+}
+
+export async function createTaskComment(taskId: string, content: string) {
+  return apiClient<ApiResponse<{ comment: TaskComment }>>(`/tasks/${taskId}/comments`, {
+    method: "POST",
+    body: JSON.stringify({ content }),
+  });
+}
+
+export async function uploadTaskAttachment(taskId: string, file: File) {
+  const formData = new FormData();
+  formData.set("attachment", file);
+  return apiClient<ApiResponse<{ attachment: TaskAttachment }>>(`/tasks/${taskId}/attachments`, {
+    method: "POST",
+    body: formData,
+  });
 }
 
 export type CreateTaskInput = {

@@ -8,7 +8,8 @@ import { useQuery } from "@tanstack/react-query";
 import { ChevronLeft, ChevronRight, ListFilter } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { Suspense, useMemo } from "react";
+import { Suspense, useEffect, useMemo } from "react";
+import { toast } from "sonner";
 
 const pageSize = 10;
 
@@ -16,10 +17,9 @@ function TasksContent() {
   const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
-  const teams = useOrganizationStore((state) => state.teams);
+  const organization = useOrganizationStore((state) => state.organization);
   const status = searchParams.get("status") as TaskStatus | null;
   const priority = searchParams.get("priority") as TaskPriority | null;
-  const teamId = searchParams.get("team") || undefined;
   const pageValue = Number(searchParams.get("page") || "1");
   const page = Number.isInteger(pageValue) && pageValue > 0 ? pageValue : 1;
 
@@ -29,17 +29,22 @@ function TasksContent() {
       priority: taskPriorities.includes(priority as TaskPriority)
         ? (priority as TaskPriority)
         : undefined,
-      teamId,
+      organizationId: organization?.id,
       page,
       limit: pageSize,
     }),
-    [page, priority, status, teamId],
+    [organization?.id, page, priority, status],
   );
   const tasksQuery = useQuery({
     queryKey: ["tasks", filters],
     queryFn: () => listTasks(filters),
     retry: false,
   });
+  useEffect(() => {
+    if (tasksQuery.error) {
+      toast.error(tasksQuery.error instanceof Error ? tasksQuery.error.message : "Unable to load tasks.");
+    }
+  }, [tasksQuery.error]);
   const total = tasksQuery.data?.meta?.total ?? 0;
   const totalPages = Math.max(1, Math.ceil(total / pageSize));
 
@@ -49,7 +54,7 @@ function TasksContent() {
       if (value) nextParams.set(key, value);
       else nextParams.delete(key);
     }
-    if ("status" in updates || "priority" in updates || "team" in updates) {
+    if ("status" in updates || "priority" in updates) {
       nextParams.delete("page");
     }
     router.push(`${pathname}?${nextParams.toString()}`);
@@ -84,15 +89,6 @@ function TasksContent() {
             <option value="">All priorities</option>
             {taskPriorities.map((item) => <option key={item} value={item}>{item}</option>)}
           </select>
-          <select
-            aria-label="Filter by team"
-            className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm text-slate-700 outline-none focus:border-lime-500"
-            onChange={(event) => updateParams({ team: event.target.value || undefined })}
-            value={teamId ?? ""}
-          >
-            <option value="">All teams</option>
-            {teams.map((team) => <option key={team.id} value={team.id}>{team.name}</option>)}
-          </select>
           <Link
             className="rounded-xl bg-slate-950 px-4 py-2 text-sm font-semibold text-white hover:bg-slate-800"
             href="/dashboard/tasks/new"
@@ -106,12 +102,9 @@ function TasksContent() {
             {[1, 2, 3].map((item) => <div className="h-16 animate-pulse rounded-xl bg-slate-100" key={item} />)}
           </div>
         ) : tasksQuery.isError ? (
-          <div className="mt-8 rounded-2xl border border-amber-200 bg-amber-50 p-5">
-            <h2 className="font-semibold text-amber-950">Task list is not available yet</h2>
-            <p className="mt-2 text-sm leading-6 text-amber-900">
-              The backend currently exposes task actions but does not expose a GET /tasks list
-              endpoint. The filters and pagination are ready and will connect when that endpoint is added.
-            </p>
+          <div className="mt-8 rounded-2xl border border-slate-200 bg-white p-5 text-sm text-slate-600">
+            Tasks are unavailable.{" "}
+            <button className="font-semibold underline" onClick={() => void tasksQuery.refetch()} type="button">Try again</button>
           </div>
         ) : tasksQuery.data?.data.tasks.length ? (
           <div className="mt-6 divide-y divide-slate-100">
